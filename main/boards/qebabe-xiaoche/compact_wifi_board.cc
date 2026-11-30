@@ -20,9 +20,13 @@ extern "C" void HandleMotorActionForEmotion(const char* emotion);
 
 
 #include <esp_log.h>
+#include <driver/gpio.h>
 #include <driver/i2c_master.h>
+#include <driver/ledc.h>
+#include <soc/soc_caps.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
+#include <cstdio>
 #include <utility>
 #include <string>
 
@@ -829,6 +833,32 @@ extern "C" int GetWallpaperCount() {
 
 extern "C" const char* GetWallpaperName(int wp) {
     return OledDisplay::WallpaperName(wp);
+}
+
+// 只读诊断：回读四路电机 PWM 占空比和 GPIO 电平，供 /api/debug/motor_levels 使用。
+extern "C" const char* GetMotorGpioLevelsJson() {
+    static char buf[192];
+#if SOC_LEDC_CHANNEL_NUM >= 8
+    constexpr ledc_channel_t kLf = LEDC_CHANNEL_4;
+    constexpr ledc_channel_t kLb = LEDC_CHANNEL_5;
+    constexpr ledc_channel_t kRf = LEDC_CHANNEL_6;
+    constexpr ledc_channel_t kRb = LEDC_CHANNEL_7;
+#else
+    constexpr ledc_channel_t kLf = LEDC_CHANNEL_0;
+    constexpr ledc_channel_t kLb = LEDC_CHANNEL_1;
+    constexpr ledc_channel_t kRf = LEDC_CHANNEL_2;
+    constexpr ledc_channel_t kRb = LEDC_CHANNEL_3;
+#endif
+    snprintf(buf, sizeof(buf),
+             "{\"lf\":%d,\"lb\":%d,\"rf\":%d,\"rb\":%d,"
+             "\"d_lf\":%lu,\"d_lb\":%lu,\"d_rf\":%lu,\"d_rb\":%lu}",
+             gpio_get_level(MOTOR_LF_GPIO), gpio_get_level(MOTOR_LB_GPIO),
+             gpio_get_level(MOTOR_RF_GPIO), gpio_get_level(MOTOR_RB_GPIO),
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLf),
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLb),
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRf),
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRb));
+    return buf;
 }
 
 DECLARE_BOARD(CompactWifiBoard);
