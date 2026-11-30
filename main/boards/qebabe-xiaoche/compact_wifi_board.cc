@@ -52,7 +52,7 @@ private:
 
     void InitializeDisplayI2c() {
         // ── 自动探测 OLED 的 I2C 引脚与地址 ──
-        //   本板是双轮 MX1508 驱动，电机占用 8/19/20/21，绝不能在探测时乱扫这些脚。
+        //   本板是双轮 MX1508 驱动，电机占用 8/19/20/3，绝不能在探测时乱扫这些脚。
         //   1) NVS 里上次扫到的引脚（秒连）
         //   2) 常见组合（SDA=2/SCL=1 是这台机实测接线）
         //   3) 安全引脚组合扫描，扫到后写入 NVS
@@ -721,7 +721,7 @@ public:
     }
 
     void OnIdle() {
-        if ((esp_random() % 100) < 50) { // 5% chance for random movement
+        if ((esp_random() % 100) < 5) { // 5% chance for random movement
             ESP_LOGI(TAG, "电机空闲: 随机动作被触发 (5%概率)");
             // Simple random movement using Application's motor control
             int random_action = (esp_random() % 4) + 1; // 1-4 for different directions
