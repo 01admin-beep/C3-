@@ -645,19 +645,9 @@ esp_err_t WebServer::debug_motor_test_handler(httpd_req_t *req) {
         cJSON_Delete(root);
     }
 
-    if (server) {
-        server->InvokeMotorControl(direction, speed);
-        // spawn a short-lived task to stop after duration ms
-        debug_stop_param_t* p = (debug_stop_param_t*)malloc(sizeof(debug_stop_param_t));
-        if (p) {
-            p->server = server;
-            p->duration_ms = duration;
-            BaseType_t rc = xTaskCreate(debug_stop_task, "dbg_stop", 2048, p, tskIDLE_PRIORITY + 1, NULL);
-            if (rc != pdPASS) {
-                free(p);
-            }
-        }
-    }
+    // 直接走 MCP/语音共用的电机执行链，绕开网页回调和 600ms 心跳看门狗。
+    // duration > 0 时 HandleMotorActionForApplication 内部会自己安排自动停车。
+    HandleMotorActionForApplication(direction, speed, duration, 2);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, "{\"status\":\"ok\"}", HTTPD_RESP_USE_STRLEN);
