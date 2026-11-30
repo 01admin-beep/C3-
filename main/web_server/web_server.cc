@@ -257,11 +257,96 @@ bool WebServer::Start(int port) {
     };
     httpd_register_uri_handler(server_handle_, &index_uri);
 
-    // ⚠️ 车（电机）相关的路由**全部不再注册**：
-    //   /control /api/control /api/motor/action /api/motor_calib
-    //   /api/debug/motor_test /api/max_speed /config /api/config
-    //   这台设备是 xmini-c3，硬件上只有屏幕 + 语音、没有电机，这些都调不动。
-    //   handler 函数还留在文件里（没注册就没人调得到），不占运行资源。
+    // ── 电机控制路由 ──
+    //   qebabe-xiaoche 双轮板有 MX1508/4 路 H 桥，这些接口必须注册；
+    //   无电机板型即使注册了也只会走空实现，不会误动作。
+    httpd_uri_t control_post_uri = {
+        .uri       = "/control",
+        .method    = HTTP_POST,
+        .handler   = control_post_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &control_post_uri);
+
+    httpd_uri_t api_control_post_uri = {
+        .uri       = "/api/control",
+        .method    = HTTP_POST,
+        .handler   = api_control_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_control_post_uri);
+
+    httpd_uri_t api_motor_action_post_uri = {
+        .uri       = "/api/motor/action",
+        .method    = HTTP_POST,
+        .handler   = api_motor_action_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_motor_action_post_uri);
+
+    httpd_uri_t api_motor_calib_get_uri = {
+        .uri       = "/api/motor_calib",
+        .method    = HTTP_GET,
+        .handler   = api_motor_calib_get_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_motor_calib_get_uri);
+
+    httpd_uri_t api_debug_motor_test_post_uri = {
+        .uri       = "/api/debug/motor_test",
+        .method    = HTTP_POST,
+        .handler   = debug_motor_test_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_debug_motor_test_post_uri);
+
+    httpd_uri_t api_max_speed_get_uri = {
+        .uri       = "/api/max_speed",
+        .method    = HTTP_GET,
+        .handler   = api_max_speed_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_max_speed_get_uri);
+
+    httpd_uri_t api_max_speed_post_uri = {
+        .uri       = "/api/max_speed",
+        .method    = HTTP_POST,
+        .handler   = api_max_speed_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_max_speed_post_uri);
+
+    httpd_uri_t config_get_uri = {
+        .uri       = "/config",
+        .method    = HTTP_GET,
+        .handler   = config_get_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &config_get_uri);
+
+    httpd_uri_t config_post_uri = {
+        .uri       = "/config",
+        .method    = HTTP_POST,
+        .handler   = config_post_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &config_post_uri);
+
+    httpd_uri_t api_config_get_uri = {
+        .uri       = "/api/config",
+        .method    = HTTP_GET,
+        .handler   = api_config_get_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_config_get_uri);
+
+    httpd_uri_t api_config_post_uri = {
+        .uri       = "/api/config",
+        .method    = HTTP_POST,
+        .handler   = api_config_post_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_config_post_uri);
 
     // ── 屏幕「文字 / 表情」切换：GET 读当前值 / POST 写入 ──
     httpd_uri_t api_display_mode_get_uri = {
