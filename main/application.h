@@ -234,7 +234,7 @@ private:
     void StopRealtimeMotorControl();
     // PWM (LEDC) support
     bool motor_pwm_initialized_member_ = false;
-    int pwm_freq_hz_ = 20000;
+    int pwm_freq_hz_ = 5000;
     int pwm_resolution_bits_ = 10;
     void InitMotorPwm();
     // Ramp (ms) for PWM fade
