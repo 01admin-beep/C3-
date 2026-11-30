@@ -57,11 +57,11 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
-// MX1508 四路方向脚：与原 bread-compact-wifi 步进电机接口一致。
-// 原机左轮接 8/19，右轮接 20/3；GPIO3 是 strapping 脚，这里改用已预留的 21。
+// MX1508 四路方向脚：与原 bread-compact-wifi 电机接口完全一致。
+// 原机左轮接 8/19，右轮接 20/3；GPIO21 只在确认重新接线后才应启用。
 #define MOTOR_LF_GPIO GPIO_NUM_8    // Left Forward
 #define MOTOR_LB_GPIO GPIO_NUM_19   // Left Backward
 #define MOTOR_RF_GPIO GPIO_NUM_20   // Right Forward
-#define MOTOR_RB_GPIO GPIO_NUM_21   // Right Backward
+#define MOTOR_RB_GPIO GPIO_NUM_3    // Right Backward（原机接线）
 
 #endif // _BOARD_CONFIG_H_
