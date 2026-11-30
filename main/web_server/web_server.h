@@ -102,6 +102,8 @@ public:
     static esp_err_t debug_motor_test_handler(httpd_req_t *req);
     // 只读诊断（/api/debug/motor_levels）：回读电机 PWM 占空比和 GPIO 电平
     static esp_err_t debug_motor_levels_handler(httpd_req_t *req);
+    // 单脚点动（/api/debug/gpio_pulse）：定位左轮实际接的是哪根 GPIO
+    static esp_err_t debug_gpio_pulse_handler(httpd_req_t *req);
 
     // 全局速度上限（/api/max_speed）：GET 读 / POST 写，写 NVS 断电保持
     static esp_err_t api_max_speed_handler(httpd_req_t *req);
