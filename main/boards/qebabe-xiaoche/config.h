@@ -57,11 +57,11 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
-// Motor control pins for TC1508 module (N20 motors as wheels)
-// Temporarily changed MOTOR_RB_GPIO from GPIO_NUM_3 to GPIO_NUM_21 to avoid strapping pin issues
-#define MOTOR_LF_GPIO GPIO_NUM_12   // Left Forward
-#define MOTOR_LB_GPIO GPIO_NUM_13  // Left Backward
-#define MOTOR_RF_GPIO GPIO_NUM_14  // Right Forward
-#define MOTOR_RB_GPIO GPIO_NUM_21  // Right Backward (was GPIO_NUM_3)
+// MX1508 四路方向脚：与原 bread-compact-wifi 步进电机接口一致。
+// 原机左轮接 8/19，右轮接 20/3；GPIO3 是 strapping 脚，这里改用已预留的 21。
+#define MOTOR_LF_GPIO GPIO_NUM_8    // Left Forward
+#define MOTOR_LB_GPIO GPIO_NUM_19   // Left Backward
+#define MOTOR_RF_GPIO GPIO_NUM_20   // Right Forward
+#define MOTOR_RB_GPIO GPIO_NUM_21   // Right Backward
 
 #endif // _BOARD_CONFIG_H_
