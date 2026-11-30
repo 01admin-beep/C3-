@@ -197,6 +197,7 @@ void SetMotorInvertRight(bool v) __attribute__((weak));
 void SetMotorSwapLr(bool v) __attribute__((weak));
 void OnMotorCalibChanged(bool swap_lr, bool inv_l, bool inv_r) __attribute__((weak));
 void HandleMotorExecuteByEnum(int motor_action, int speed, int duration_ms) __attribute__((weak));
+const char* GetMotorGpioLevelsJson() __attribute__((weak));
 // 切换对话（与板载 BOOT 键同语义：唤醒/打断/退出聆听）
 //   由 web 端 {t:"interrupt"} 消息触发，封装到 Application::ToggleChatState()
 //   走 MAIN_EVENT_TOGGLE_CHAT 事件组异步处理，不阻塞 httpd 任务
@@ -299,6 +300,14 @@ bool WebServer::Start(int port) {
         .user_ctx  = this
     };
     httpd_register_uri_handler(server_handle_, &api_debug_motor_test_post_uri);
+
+    httpd_uri_t api_debug_motor_levels_get_uri = {
+        .uri       = "/api/debug/motor_levels",
+        .method    = HTTP_GET,
+        .handler   = debug_motor_levels_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_debug_motor_levels_get_uri);
 
     httpd_uri_t api_max_speed_get_uri = {
         .uri       = "/api/max_speed",
@@ -652,6 +661,17 @@ esp_err_t WebServer::debug_motor_test_handler(httpd_req_t *req) {
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, "{\"status\":\"ok\"}", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+esp_err_t WebServer::debug_motor_levels_handler(httpd_req_t *req) {
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+    if (!GetMotorGpioLevelsJson) {
+        httpd_resp_send_err(req, HTTPD_501_METHOD_NOT_IMPLEMENTED, "no motor on this board");
+        return ESP_OK;
+    }
+    httpd_resp_send(req, GetMotorGpioLevelsJson(), HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
