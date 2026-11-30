@@ -256,6 +256,8 @@ private:
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
         // No longer using MotorController - all motor control goes through Application
+        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d",
+                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO);
 
         // Add motor control tools to MCP server
         auto& mcp_server = McpServer::GetInstance();
