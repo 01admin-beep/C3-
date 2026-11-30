@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_netif.h>
+#include <driver/gpio.h>
 #include <algorithm>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -225,7 +226,7 @@ bool WebServer::Start(int port) {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
-    config.max_uri_handlers = 16;  // 已注册 13 个处理器，余量留给扩展
+    config.max_uri_handlers = 32;  // 电机/壁纸/诊断接口较多，16 不够会静默注册失败
     // 增加超时设置以更好地处理频繁请求
     config.recv_wait_timeout = 5;  // 接收超时5秒
     config.send_wait_timeout = 5;  // 发送超时5秒
@@ -308,6 +309,14 @@ bool WebServer::Start(int port) {
         .user_ctx  = this
     };
     httpd_register_uri_handler(server_handle_, &api_debug_motor_levels_get_uri);
+
+    httpd_uri_t api_debug_gpio_pulse_post_uri = {
+        .uri       = "/api/debug/gpio_pulse",
+        .method    = HTTP_POST,
+        .handler   = debug_gpio_pulse_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_debug_gpio_pulse_post_uri);
 
     httpd_uri_t api_max_speed_get_uri = {
         .uri       = "/api/max_speed",
@@ -662,6 +671,52 @@ esp_err_t WebServer::debug_motor_levels_handler(httpd_req_t *req) {
         return ESP_OK;
     }
     httpd_resp_send(req, GetMotorGpioLevelsJson(), HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+esp_err_t WebServer::debug_gpio_pulse_handler(httpd_req_t *req) {
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+
+    char content[128];
+    int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+    if (ret <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No content");
+        return ESP_FAIL;
+    }
+    content[ret] = '\0';
+
+    int pin = -1;
+    int ms = 800;
+    int level = 1;
+    cJSON* root = cJSON_Parse(content);
+    if (root) {
+        cJSON* jpin = cJSON_GetObjectItem(root, "pin");
+        cJSON* jms = cJSON_GetObjectItem(root, "ms");
+        cJSON* jlevel = cJSON_GetObjectItem(root, "level");
+        if (cJSON_IsNumber(jpin)) pin = jpin->valueint;
+        if (cJSON_IsNumber(jms)) ms = jms->valueint;
+        if (cJSON_IsNumber(jlevel)) level = jlevel->valueint;
+        cJSON_Delete(root);
+    }
+    if (pin < 0 || pin > 48 || ms <= 0 || ms > 5000) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad pin/ms");
+        return ESP_FAIL;
+    }
+
+    gpio_config_t io = {};
+    io.intr_type = GPIO_INTR_DISABLE;
+    io.mode = GPIO_MODE_OUTPUT;
+    io.pin_bit_mask = 1ULL << pin;
+    io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io.pull_up_en = GPIO_PULLUP_DISABLE;
+    gpio_config(&io);
+    gpio_set_level((gpio_num_t)pin, level ? 1 : 0);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    gpio_set_level((gpio_num_t)pin, 0);
+
+    ESP_LOGI(TAG, "GPIO pulse: pin=%d level=%d ms=%d", pin, level, ms);
+    httpd_resp_send(req, "{\"status\":\"ok\"}", HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
