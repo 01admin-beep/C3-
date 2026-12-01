@@ -1,6 +1,7 @@
 
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# 与原备份固件 image header 保持一致：当前设备按 DIO 模式运行
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
@@ -32,7 +33,7 @@ CONFIG_LV_USE_SNAPSHOT=y
 
 # ── 板型与屏幕 ──
 # 目标板：双轮小车板（qebabe-xiaoche，S3 N16R8 16MB Flash）
-# 电机按原机 bread-compact-wifi 的实际 MX1508 接线：8/19/20/3。
+# 该板才带 MX1508/4 路 H 桥双轮驱动；bread-compact-wifi 是单步进电机，不能驱动左右轮。
 # OLED：SSD1306 128x64 I2C（默认是 128x32，必须显式覆盖）
 CONFIG_BOARD_TYPE_QEBABE_XIAOCHE=y
 CONFIG_OLED_SSD1306_128X64=y
