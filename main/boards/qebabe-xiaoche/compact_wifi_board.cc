@@ -873,20 +873,44 @@ extern "C" const char* GetMotorGpioLevelsJson() {
 // 返回 0 成功；-1 引脚非法；-2 通道配置失败；-3 平台不支持；-4 与电机脚冲突。
 extern "C" int ProbeGpioPwm(int pin, int ms) {
 #if SOC_LEDC_CHANNEL_NUM >= 8
+#ifdef MOTOR_STBY_GPIO
+    // 每次点动前先确保 STBY 使能为高，否则 H 桥被关掉、怎么点都不会动
+    {
+        gpio_config_t st = {};
+        st.pin_bit_mask = 1ULL << MOTOR_STBY_GPIO;
+        st.mode = GPIO_MODE_INPUT_OUTPUT;
+        st.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        st.pull_up_en = GPIO_PULLUP_DISABLE;
+        st.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&st);
+        gpio_set_level(MOTOR_STBY_GPIO, 1);
+    }
+#endif
     if (pin < 1 || pin > 48) return -1;
     // 26-37 是 Flash / Octal PSRAM，43/44 是 UART0，绝不能驱动
     if ((pin >= 22 && pin <= 37) || pin == 43 || pin == 44) return -1;
-    if (pin == MOTOR_LF_GPIO || pin == MOTOR_LB_GPIO ||
-        pin == MOTOR_RF_GPIO || pin == MOTOR_RB_GPIO) {
-        return -4;  // 已在电机通道上，用 /api/debug/motor_test 测试
-    }
-#ifdef MOTOR_STBY_GPIO
-    if (pin == MOTOR_STBY_GPIO) {
-        return -4;  // STBY 使能脚，拉低会关闭整片驱动
-    }
-#endif
     if (ms < 50) ms = 50;
     if (ms > 3000) ms = 3000;
+
+    // 四个电机脚已绑定 LEDC 通道 4-7：直接驱动它们自己的通道做单脚点动，
+    // 这样才能在实机上逐个确认「哪个脚驱动哪个轮子」。
+    int motor_ch = -1;
+    if (pin == MOTOR_LF_GPIO)      motor_ch = 4;
+    else if (pin == MOTOR_LB_GPIO) motor_ch = 5;
+    else if (pin == MOTOR_RF_GPIO) motor_ch = 6;
+    else if (pin == MOTOR_RB_GPIO) motor_ch = 7;
+    if (motor_ch >= 0) {
+        ledc_channel_t c = (ledc_channel_t)motor_ch;
+        uint32_t full = (1u << 10) - 1;
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, c, full);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, c);
+        ESP_LOGI(TAG, "ProbeGpioPwm: motor pin GPIO%d (CH%d) duty=%lu for %dms",
+                 pin, motor_ch, (unsigned long)full, ms);
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, c, 0);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, c);
+        return 0;
+    }
 
     ledc_channel_config_t ch = {};
     ch.gpio_num = (gpio_num_t)pin;
@@ -911,6 +935,21 @@ extern "C" int ProbeGpioPwm(int pin, int ms) {
     ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3, 0);
 
     // 释放引脚，改成下拉输入，避免悬空引入干扰
+#ifdef MOTOR_STBY_GPIO
+    if (pin == MOTOR_STBY_GPIO) {
+        // STBY 使能脚点动完必须恢复高电平，否则整片驱动被关闭
+        gpio_config_t st = {};
+        st.pin_bit_mask = 1ULL << pin;
+        st.mode = GPIO_MODE_INPUT_OUTPUT;
+        st.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        st.pull_up_en = GPIO_PULLUP_DISABLE;
+        st.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&st);
+        gpio_set_level((gpio_num_t)pin, 1);
+        ESP_LOGI(TAG, "ProbeGpioPwm: restored STBY GPIO%d HIGH", pin);
+        return 0;
+    }
+#endif
     gpio_config_t io = {};
     io.pin_bit_mask = 1ULL << pin;
     io.mode = GPIO_MODE_INPUT;
