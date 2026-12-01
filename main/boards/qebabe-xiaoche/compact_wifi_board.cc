@@ -906,6 +906,26 @@ extern "C" int ProbeGpioPwm(int pin, int ms) {
     else if (pin == MOTOR_RB_GPIO) motor_ch = 7;
     if (motor_ch >= 0) {
         ledc_channel_t c = (ledc_channel_t)motor_ch;
+        // 关键：先确保定时器与通道都已配置。若固件启动后还没执行过任何电机动作，
+        // InitMotorPwm 尚未跑过，直接 set_duty 会失败、引脚完全不动
+        //（曾经导致“单脚点动全都没反应”的假结论）。
+        ledc_timer_config_t tcfg = {};
+        tcfg.speed_mode = LEDC_LOW_SPEED_MODE;
+        tcfg.duty_resolution = LEDC_TIMER_10_BIT;
+        tcfg.timer_num = LEDC_TIMER_1;
+        tcfg.freq_hz = 20000;
+        tcfg.clk_cfg = LEDC_AUTO_CLK;
+        ledc_timer_config(&tcfg);
+
+        ledc_channel_config_t mc = {};
+        mc.gpio_num = (gpio_num_t)pin;
+        mc.speed_mode = LEDC_LOW_SPEED_MODE;
+        mc.channel = c;
+        mc.timer_sel = LEDC_TIMER_1;
+        mc.duty = 0;
+        mc.hpoint = 0;
+        ledc_channel_config(&mc);
+
         uint32_t full = (1u << 10) - 1;
         ledc_set_duty(LEDC_LOW_SPEED_MODE, c, full);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, c);
