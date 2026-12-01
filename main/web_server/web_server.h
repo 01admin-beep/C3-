@@ -104,6 +104,8 @@ public:
     static esp_err_t debug_motor_levels_handler(httpd_req_t *req);
     // 单脚点动（/api/debug/gpio_pulse）：给任意 GPIO 输出一段 PWM，用于定位真实接线
     static esp_err_t debug_gpio_pulse_handler(httpd_req_t *req);
+    // 任意脚置电平（/api/debug/gpio_set）：{"pin":21,"level":0}，用于验证使能脚极性
+    static esp_err_t debug_gpio_set_handler(httpd_req_t *req);
 
     // 全局速度上限（/api/max_speed）：GET 读 / POST 写，写 NVS 断电保持
     static esp_err_t api_max_speed_handler(httpd_req_t *req);
