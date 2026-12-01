@@ -57,17 +57,18 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
-// MX1508 四路方向脚 + 使能脚（由实机动作反推，勿凭源码猜）：
-//   12/13/14/21 → 只有左轮转（左轮在 12/13）
-//   8/19/20/21  → 只有右轮转（右前轮在 20）
-//   12/13/20/3  → 两个轮子都不转！说明 GPIO3 不是方向脚，而是 MX1508 的
-//                 STBY 使能脚：被拉低后整片 H 桥关闭，两轮同时失效。
-//                 原厂固件日志也印证了这一点（"STBY pin %d set HIGH"）。
-//   所以 GPIO3 固定输出高电平，右后方向脚改回 21。
+// MX1508 四路方向脚（实机结论）：
+//   A) 12/13/14/21  → 左轮转、右轮不转（当前采用，且不占用 USB 脚，串口日志可用）
+//   B) 8/19/20/21   → 右轮转、左轮不转（20 是 USB D+，占用后串口日志消失）
+//   C) 12/13/20/3   → 两轮都不转（3 被驱动后整片驱动失效）
+// 注意：19/20 是 USB D-/D+，一旦被电机占用，USB 串口日志会消失，排查会变盲。
+// 所以这里固定用 12/13/14/21，先靠串口日志定位右侧为什么不动。
 #define MOTOR_LF_GPIO GPIO_NUM_12   // Left Forward
 #define MOTOR_LB_GPIO GPIO_NUM_13   // Left Backward
-#define MOTOR_RF_GPIO GPIO_NUM_20   // Right Forward
+#define MOTOR_RF_GPIO GPIO_NUM_14   // Right Forward
 #define MOTOR_RB_GPIO GPIO_NUM_21   // Right Backward
-#define MOTOR_STBY_GPIO GPIO_NUM_3  // MX1508 STBY 使能，必须常高
+// STBY 使能脚暂不驱动：原厂 3 号脚被证明不能由固件驱动（拉低后两轮全停），
+// 交给硬件上拉；等串口日志确认后再决定是否补。
+// #define MOTOR_STBY_GPIO GPIO_NUM_3
 
 #endif // _BOARD_CONFIG_H_
