@@ -104,7 +104,7 @@ private:
             }
         }
 
-        // 2) 常见组合。禁用电机 12/13/20/21、STBY 3、音频 4-7/15/16、灯 18、按键 39/40/47。
+        // 2) 常见组合。禁用电机 12/13/14/21、音频 4-7/15/16、灯 18、按键 39/40/47、USB 19/20。
         static const int kCommon[][2] = {
             {DISPLAY_SDA_PIN, DISPLAY_SCL_PIN},
             {2, 1}, {1, 2}, {41, 42}, {42, 41},
@@ -262,8 +262,13 @@ private:
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
         // No longer using MotorController - all motor control goes through Application
+#ifdef MOTOR_STBY_GPIO
         ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d stby=%d",
                  MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO, MOTOR_STBY_GPIO);
+#else
+        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d (no stby gpio)",
+                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO);
+#endif
 
         // Add motor control tools to MCP server
         auto& mcp_server = McpServer::GetInstance();
