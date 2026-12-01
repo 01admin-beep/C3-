@@ -2217,6 +2217,25 @@ void Application::InitMotorPwm() {
         ESP_LOGW(TAG, "InitMotorPwm: ledc_fade_func_install failed or already installed");
     }
 
+#ifdef MOTOR_STBY_GPIO
+    // MX1508 的 STBY 使能脚：必须常高，拉低会关闭整片 H 桥（实测两轮同时不动）。
+    // 这一脚不是方向脚，绝不能被当成 LF/LB/RF/RB 使用。
+    {
+        gpio_config_t stby_conf = {};
+        stby_conf.intr_type = GPIO_INTR_DISABLE;
+        stby_conf.mode = GPIO_MODE_OUTPUT;
+        stby_conf.pin_bit_mask = 1ULL << MOTOR_STBY_GPIO;
+        stby_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        stby_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        if (gpio_config(&stby_conf) == ESP_OK) {
+            gpio_set_level(MOTOR_STBY_GPIO, 1);
+            ESP_LOGI(TAG, "InitMotorPwm: STBY(GPIO%d) set HIGH, driver enabled", MOTOR_STBY_GPIO);
+        } else {
+            ESP_LOGE(TAG, "InitMotorPwm: STBY(GPIO%d) config failed", MOTOR_STBY_GPIO);
+        }
+    }
+#endif
+
     motor_pwm_initialized_member_ = true;
     ESP_LOGI(TAG, "InitMotorPwm: initialized (freq=%dHz, bits=%d, ramp=%dms)", pwm_freq_hz_, pwm_resolution_bits_, pwm_ramp_ms_);
 }
