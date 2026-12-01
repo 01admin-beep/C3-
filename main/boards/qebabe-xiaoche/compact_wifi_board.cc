@@ -866,6 +866,23 @@ extern "C" const char* GetMotorGpioLevelsJson() {
     return buf;
 }
 
+// 任意脚置电平（调试用）：验证 STBY / 使能脚是高有效还是低有效。
+// 只允许安全引脚，绝不碰 Flash/PSRAM/UART0。
+extern "C" int SetGpioLevelByNumber(int pin, int level) {
+    if (pin < 1 || pin > 48) return -1;
+    if ((pin >= 22 && pin <= 37) || pin == 43 || pin == 44) return -1;
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << pin;
+    io.mode = GPIO_MODE_INPUT_OUTPUT;
+    io.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io.pull_up_en = GPIO_PULLUP_DISABLE;
+    io.intr_type = GPIO_INTR_DISABLE;
+    if (gpio_config(&io) != ESP_OK) return -2;
+    gpio_set_level((gpio_num_t)pin, level ? 1 : 0);
+    ESP_LOGI(TAG, "SetGpioLevelByNumber: GPIO%d = %d", pin, level ? 1 : 0);
+    return 0;
+}
+
 // 运行时单脚点动：给指定 GPIO 输出一段满占空比 PWM，用于实机定位电机真实接线。
 // 只在 S3（8 路 LEDC）上可用：电机占 4-7，背光占 0，这里借用通道 3。
 // 返回 0 成功；-1 引脚非法；-2 通道配置失败；-3 平台不支持；-4 与电机脚冲突。
