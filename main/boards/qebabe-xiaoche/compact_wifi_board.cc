@@ -104,7 +104,7 @@ private:
             }
         }
 
-        // 2) 常见组合。禁用电机 12/13/20/3、音频 4-7/15/16、灯 18、按键 39/40/47。
+        // 2) 常见组合。禁用电机 12/13/20/21、STBY 3、音频 4-7/15/16、灯 18、按键 39/40/47。
         static const int kCommon[][2] = {
             {DISPLAY_SDA_PIN, DISPLAY_SCL_PIN},
             {2, 1}, {1, 2}, {41, 42}, {42, 41},
@@ -262,8 +262,8 @@ private:
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
         // No longer using MotorController - all motor control goes through Application
-        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d",
-                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO);
+        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d stby=%d",
+                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO, MOTOR_STBY_GPIO);
 
         // Add motor control tools to MCP server
         auto& mcp_server = McpServer::GetInstance();
@@ -839,7 +839,12 @@ extern "C" const char* GetWallpaperName(int wp) {
 
 // 只读诊断：回读四路电机 PWM 占空比和 GPIO 电平，供 /api/debug/motor_levels 使用。
 extern "C" const char* GetMotorGpioLevelsJson() {
-    static char buf[192];
+    static char buf[224];
+#ifdef MOTOR_STBY_GPIO
+    const int stby = gpio_get_level(MOTOR_STBY_GPIO);
+#else
+    const int stby = -1;
+#endif
 #if SOC_LEDC_CHANNEL_NUM >= 8
     constexpr ledc_channel_t kLf = LEDC_CHANNEL_4;
     constexpr ledc_channel_t kLb = LEDC_CHANNEL_5;
@@ -852,10 +857,10 @@ extern "C" const char* GetMotorGpioLevelsJson() {
     constexpr ledc_channel_t kRb = LEDC_CHANNEL_3;
 #endif
     snprintf(buf, sizeof(buf),
-             "{\"lf\":%d,\"lb\":%d,\"rf\":%d,\"rb\":%d,"
+             "{\"lf\":%d,\"lb\":%d,\"rf\":%d,\"rb\":%d,\"stby\":%d,"
              "\"d_lf\":%lu,\"d_lb\":%lu,\"d_rf\":%lu,\"d_rb\":%lu}",
              gpio_get_level(MOTOR_LF_GPIO), gpio_get_level(MOTOR_LB_GPIO),
-             gpio_get_level(MOTOR_RF_GPIO), gpio_get_level(MOTOR_RB_GPIO),
+             gpio_get_level(MOTOR_RF_GPIO), gpio_get_level(MOTOR_RB_GPIO), stby,
              (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLf),
              (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLb),
              (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRf),
@@ -875,6 +880,11 @@ extern "C" int ProbeGpioPwm(int pin, int ms) {
         pin == MOTOR_RF_GPIO || pin == MOTOR_RB_GPIO) {
         return -4;  // 已在电机通道上，用 /api/debug/motor_test 测试
     }
+#ifdef MOTOR_STBY_GPIO
+    if (pin == MOTOR_STBY_GPIO) {
+        return -4;  // STBY 使能脚，拉低会关闭整片驱动
+    }
+#endif
     if (ms < 50) ms = 50;
     if (ms > 3000) ms = 3000;
 
