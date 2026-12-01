@@ -24,6 +24,8 @@ extern "C" void HandleMotorActionForEmotion(const char* emotion);
 #include <driver/i2c_master.h>
 #include <driver/ledc.h>
 #include <soc/soc_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <cstdio>
@@ -52,7 +54,7 @@ private:
 
     void InitializeDisplayI2c() {
         // ── 自动探测 OLED 的 I2C 引脚与地址 ──
-        //   本板是双轮 MX1508 驱动，电机占用 8/19/20/3，绝不能在探测时乱扫这些脚。
+        //   本板是双轮 MX1508 驱动，电机占用 8/19/20/21，绝不能在探测时乱扫这些脚。
         //   1) NVS 里上次扫到的引脚（秒连）
         //   2) 常见组合（SDA=2/SCL=1 是这台机实测接线）
         //   3) 安全引脚组合扫描，扫到后写入 NVS
@@ -102,7 +104,7 @@ private:
             }
         }
 
-        // 2) 常见组合。禁用电机 12/13/14/21、音频 4-7/15/16、灯 18、按键 39/40/47。
+        // 2) 常见组合。禁用电机 12/13/20/3、音频 4-7/15/16、灯 18、按键 39/40/47。
         static const int kCommon[][2] = {
             {DISPLAY_SDA_PIN, DISPLAY_SCL_PIN},
             {2, 1}, {1, 2}, {41, 42}, {42, 41},
@@ -721,7 +723,7 @@ public:
     }
 
     void OnIdle() {
-        if ((esp_random() % 100) < 5) { // 5% chance for random movement
+        if ((esp_random() % 100) < 50) { // 5% chance for random movement
             ESP_LOGI(TAG, "电机空闲: 随机动作被触发 (5%概率)");
             // Simple random movement using Application's motor control
             int random_action = (esp_random() % 4) + 1; // 1-4 for different directions
@@ -859,6 +861,59 @@ extern "C" const char* GetMotorGpioLevelsJson() {
              (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRf),
              (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRb));
     return buf;
+}
+
+// 运行时单脚点动：给指定 GPIO 输出一段满占空比 PWM，用于实机定位电机真实接线。
+// 只在 S3（8 路 LEDC）上可用：电机占 4-7，背光占 0，这里借用通道 3。
+// 返回 0 成功；-1 引脚非法；-2 通道配置失败；-3 平台不支持；-4 与电机脚冲突。
+extern "C" int ProbeGpioPwm(int pin, int ms) {
+#if SOC_LEDC_CHANNEL_NUM >= 8
+    if (pin < 1 || pin > 48) return -1;
+    // 26-37 是 Flash / Octal PSRAM，43/44 是 UART0，绝不能驱动
+    if ((pin >= 22 && pin <= 37) || pin == 43 || pin == 44) return -1;
+    if (pin == MOTOR_LF_GPIO || pin == MOTOR_LB_GPIO ||
+        pin == MOTOR_RF_GPIO || pin == MOTOR_RB_GPIO) {
+        return -4;  // 已在电机通道上，用 /api/debug/motor_test 测试
+    }
+    if (ms < 50) ms = 50;
+    if (ms > 3000) ms = 3000;
+
+    ledc_channel_config_t ch = {};
+    ch.gpio_num = (gpio_num_t)pin;
+    ch.speed_mode = LEDC_LOW_SPEED_MODE;
+    ch.channel = LEDC_CHANNEL_3;
+    ch.timer_sel = LEDC_TIMER_1;
+    ch.duty = 0;
+    ch.hpoint = 0;
+    if (ledc_channel_config(&ch) != ESP_OK) {
+        ESP_LOGE(TAG, "ProbeGpioPwm: channel config failed for GPIO%d", pin);
+        return -2;
+    }
+
+    uint32_t full = (1u << 10) - 1;  // 与电机一致的 10bit 满量程
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3, full);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3);
+    ESP_LOGI(TAG, "ProbeGpioPwm: GPIO%d duty=%lu for %dms", pin, (unsigned long)full, ms);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3);
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_3, 0);
+
+    // 释放引脚，改成下拉输入，避免悬空引入干扰
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << pin;
+    io.mode = GPIO_MODE_INPUT;
+    io.pull_down_en = GPIO_PULLDOWN_ENABLE;
+    io.pull_up_en = GPIO_PULLUP_DISABLE;
+    io.intr_type = GPIO_INTR_DISABLE;
+    gpio_config(&io);
+    return 0;
+#else
+    (void)pin;
+    (void)ms;
+    return -3;
+#endif
 }
 
 DECLARE_BOARD(CompactWifiBoard);
