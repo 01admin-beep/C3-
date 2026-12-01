@@ -200,6 +200,8 @@ void HandleMotorExecuteByEnum(int motor_action, int speed, int duration_ms) __at
 const char* GetMotorGpioLevelsJson() __attribute__((weak));
 // 单脚点动：板级实现（qebabe-xiaoche 用 LEDC 临时通道驱动任意 GPIO）
 int ProbeGpioPwm(int pin, int ms) __attribute__((weak));
+// 任意脚置电平：板级实现，用于验证 STBY/使能脚极性
+int SetGpioLevelByNumber(int pin, int level) __attribute__((weak));
 // 切换对话（与板载 BOOT 键同语义：唤醒/打断/退出聆听）
 //   由 web 端 {t:"interrupt"} 消息触发，封装到 Application::ToggleChatState()
 //   走 MAIN_EVENT_TOGGLE_CHAT 事件组异步处理，不阻塞 httpd 任务
@@ -319,6 +321,15 @@ bool WebServer::Start(int port) {
         .user_ctx  = this
     };
     httpd_register_uri_handler(server_handle_, &api_debug_gpio_pulse_post_uri);
+
+    // 任意脚置电平：验证 STBY / 使能脚极性
+    httpd_uri_t api_debug_gpio_set_post_uri = {
+        .uri       = "/api/debug/gpio_set",
+        .method    = HTTP_POST,
+        .handler   = debug_gpio_set_handler,
+        .user_ctx  = this
+    };
+    httpd_register_uri_handler(server_handle_, &api_debug_gpio_set_post_uri);
 
     httpd_uri_t api_max_speed_get_uri = {
         .uri       = "/api/max_speed",
@@ -712,6 +723,43 @@ esp_err_t WebServer::debug_gpio_pulse_handler(httpd_req_t *req) {
     int rc = ProbeGpioPwm(pin, ms);
     char buf[64];
     snprintf(buf, sizeof(buf), "{\"pin\":%d,\"ms\":%d,\"rc\":%d}", pin, ms, rc);
+    httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
+esp_err_t WebServer::debug_gpio_set_handler(httpd_req_t *req) {
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+
+    char body[128] = {0};
+    int ret = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (ret <= 0) {
+        httpd_resp_send(req, "{\"error\":\"empty body\"}", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
+    }
+    body[ret] = '\0';
+
+    auto read_int = [](const char* json, const char* key, int fallback) {
+        const char* p = strstr(json, key);
+        if (p == nullptr) return fallback;
+        p = strchr(p, ':');
+        if (p == nullptr) return fallback;
+        return atoi(p + 1);
+    };
+    int pin = read_int(body, "\"pin\"", -1);
+    int level = read_int(body, "\"level\"", 1);
+    if (pin < 0) {
+        httpd_resp_send(req, "{\"error\":\"pin required\"}", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
+    }
+    if (!SetGpioLevelByNumber) {
+        httpd_resp_send_err(req, HTTPD_501_METHOD_NOT_IMPLEMENTED, "no gpio set on this board");
+        return ESP_OK;
+    }
+
+    int rc = SetGpioLevelByNumber(pin, level);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "{\"pin\":%d,\"level\":%d,\"rc\":%d}", pin, level, rc);
     httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
