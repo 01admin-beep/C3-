@@ -2052,6 +2052,33 @@ void Application::SetRealtimeMotorCommand(int direction, int speed) {
     if (mc.invert_right) std::swap(rf, rb);
     if (mc.swap_lr)      { std::swap(lf, rf); std::swap(lb, rb); }
 
+#if defined(MOTOR_PWMA_GPIO) && defined(MOTOR_PWMB_GPIO)
+    // 6 脚模式：方向脚给电平，速度给 PWMA/PWMB
+    if (motor_pwm_initialized_member_) {
+        uint32_t max_duty = (1 << pwm_resolution_bits_) - 1;
+        uint32_t duty = (speed * max_duty) / 100;
+        gpio_set_level(MOTOR_LF_GPIO, lf ? 1 : 0);
+        gpio_set_level(MOTOR_LB_GPIO, lb ? 1 : 0);
+        gpio_set_level(MOTOR_RF_GPIO, rf ? 1 : 0);
+        gpio_set_level(MOTOR_RB_GPIO, rb ? 1 : 0);
+#if SOC_LEDC_CHANNEL_NUM >= 8
+        const ledc_channel_t ch_a = LEDC_CHANNEL_4;  // PWMA 左
+        const ledc_channel_t ch_b = LEDC_CHANNEL_5;  // PWMB 右
+#else
+        const ledc_channel_t ch_a = LEDC_CHANNEL_0;
+        const ledc_channel_t ch_b = LEDC_CHANNEL_1;
+#endif
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, ch_a, (lf || lb) ? duty : 0);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, ch_a);
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, ch_b, (rf || rb) ? duty : 0);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, ch_b);
+    } else if (motor_gpio_initialized_member_) {
+        gpio_set_level(MOTOR_LF_GPIO, lf ? 1 : 0);
+        gpio_set_level(MOTOR_LB_GPIO, lb ? 1 : 0);
+        gpio_set_level(MOTOR_RF_GPIO, rf ? 1 : 0);
+        gpio_set_level(MOTOR_RB_GPIO, rb ? 1 : 0);
+    }
+#else
     if (motor_pwm_initialized_member_) {
         uint32_t max_duty = (1 << pwm_resolution_bits_) - 1;
         uint32_t duty = (speed * max_duty) / 100;
@@ -2081,6 +2108,7 @@ void Application::SetRealtimeMotorCommand(int direction, int speed) {
             gpio_set_level(MOTOR_RB_GPIO, rb ? 1 : 0);
         }
     }
+#endif  // 6 脚模式
 }
 
 void Application::StopRealtimeMotorControl() {
@@ -2094,6 +2122,24 @@ void Application::StopRealtimeMotorControl() {
         HandleMotorStop();
         return;
     }
+#if defined(MOTOR_PWMA_GPIO) && defined(MOTOR_PWMB_GPIO)
+    // 6 脚模式停车：方向脚拉低 + 两路 PWM 归零，STBY 保持高
+    gpio_set_level(MOTOR_LF_GPIO, 0);
+    gpio_set_level(MOTOR_LB_GPIO, 0);
+    gpio_set_level(MOTOR_RF_GPIO, 0);
+    gpio_set_level(MOTOR_RB_GPIO, 0);
+#if SOC_LEDC_CHANNEL_NUM >= 8
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_4, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_4);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_5, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_5);
+#else
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+#endif
+#else
     if (motor_pwm_initialized_member_) {
         // 平滑降到 0
 #if SOC_LEDC_CHANNEL_NUM >= 8
@@ -2121,6 +2167,7 @@ void Application::StopRealtimeMotorControl() {
         gpio_set_level(MOTOR_RF_GPIO, 0);
         gpio_set_level(MOTOR_RB_GPIO, 0);
     }
+#endif  // 6 脚模式
     // Removed queue cleanup - now using unified PWM system
 }
 #else  // !BOARD_HAS_MOTOR  —— 无电机板：全部退化成空实现
@@ -2148,6 +2195,76 @@ void Application::InitMotorPwm() {
         ESP_LOGE(TAG, "InitMotorPwm: ledc_timer_config failed");
         return;
     }
+
+#if defined(MOTOR_PWMA_GPIO) && defined(MOTOR_PWMB_GPIO)
+    // ── 6 脚模式（TB6612 型：方向脚 + PWMA/PWMB 调速 + STBY）──
+    // 方向脚只是普通 GPIO；速度全由 PWMA/PWMB 的占空比决定。
+    // 实机教训：只驱动方向脚、不给 PWMA/PWMB 输出，两轮一律不动。
+    {
+        gpio_config_t dir_conf = {};
+        dir_conf.intr_type = GPIO_INTR_DISABLE;
+        dir_conf.mode = GPIO_MODE_INPUT_OUTPUT;  // 输出为主，同时可回读电平便于诊断
+        dir_conf.pin_bit_mask = (1ULL << MOTOR_LF_GPIO) | (1ULL << MOTOR_LB_GPIO) |
+                                (1ULL << MOTOR_RF_GPIO) | (1ULL << MOTOR_RB_GPIO) |
+                                (1ULL << MOTOR_PWMA_GPIO) | (1ULL << MOTOR_PWMB_GPIO);
+#ifdef MOTOR_STBY_GPIO
+        dir_conf.pin_bit_mask |= (1ULL << MOTOR_STBY_GPIO);
+#endif
+        dir_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        dir_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        if (gpio_config(&dir_conf) != ESP_OK) {
+            ESP_LOGE(TAG, "InitMotorPwm(6pin): gpio config failed");
+            return;
+        }
+        gpio_set_level(MOTOR_LF_GPIO, 0);
+        gpio_set_level(MOTOR_LB_GPIO, 0);
+        gpio_set_level(MOTOR_RF_GPIO, 0);
+        gpio_set_level(MOTOR_RB_GPIO, 0);
+#ifdef MOTOR_STBY_GPIO
+        gpio_set_level(MOTOR_STBY_GPIO, 1);  // 常高，否则整片驱动关闭
+#endif
+    }
+
+    {
+        ledc_channel_config_t pwm_ch = {};
+        pwm_ch.speed_mode = LEDC_LOW_SPEED_MODE;
+        pwm_ch.timer_sel = LEDC_TIMER_1;
+        pwm_ch.duty = 0;
+        pwm_ch.hpoint = 0;
+
+        pwm_ch.gpio_num = MOTOR_PWMA_GPIO;
+#if SOC_LEDC_CHANNEL_NUM >= 8
+        pwm_ch.channel = LEDC_CHANNEL_4;
+#else
+        pwm_ch.channel = LEDC_CHANNEL_0;
+#endif
+        if (ledc_channel_config(&pwm_ch) != ESP_OK) {
+            ESP_LOGE(TAG, "InitMotorPwm(6pin): PWMA channel failed");
+        }
+
+        pwm_ch.gpio_num = MOTOR_PWMB_GPIO;
+#if SOC_LEDC_CHANNEL_NUM >= 8
+        pwm_ch.channel = LEDC_CHANNEL_5;
+#else
+        pwm_ch.channel = LEDC_CHANNEL_1;
+#endif
+        if (ledc_channel_config(&pwm_ch) != ESP_OK) {
+            ESP_LOGE(TAG, "InitMotorPwm(6pin): PWMB channel failed");
+        }
+    }
+
+    motor_pwm_initialized_member_ = true;
+    ESP_LOGI(TAG, "InitMotorPwm(6pin): dir=%d/%d,%d/%d pwma=%d pwmb=%d stby=%d freq=%dHz bits=%d",
+             MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO,
+             MOTOR_PWMA_GPIO, MOTOR_PWMB_GPIO,
+#ifdef MOTOR_STBY_GPIO
+             MOTOR_STBY_GPIO,
+#else
+             -1,
+#endif
+             pwm_freq_hz_, pwm_resolution_bits_);
+    return;
+#endif  // 6 脚模式
 
     // Channel configs: LF/LB/RF/RB 映射到 4 路 LEDC 通道
     // - S3 (8 路): 用 4-7，避开背光 LEDC_CHANNEL_0/GPIO17
