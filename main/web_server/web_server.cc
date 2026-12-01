@@ -7,7 +7,6 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_netif.h>
-#include <driver/gpio.h>
 #include <algorithm>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -199,6 +198,8 @@ void SetMotorSwapLr(bool v) __attribute__((weak));
 void OnMotorCalibChanged(bool swap_lr, bool inv_l, bool inv_r) __attribute__((weak));
 void HandleMotorExecuteByEnum(int motor_action, int speed, int duration_ms) __attribute__((weak));
 const char* GetMotorGpioLevelsJson() __attribute__((weak));
+// 单脚点动：板级实现（qebabe-xiaoche 用 LEDC 临时通道驱动任意 GPIO）
+int ProbeGpioPwm(int pin, int ms) __attribute__((weak));
 // 切换对话（与板载 BOOT 键同语义：唤醒/打断/退出聆听）
 //   由 web 端 {t:"interrupt"} 消息触发，封装到 Application::ToggleChatState()
 //   走 MAIN_EVENT_TOGGLE_CHAT 事件组异步处理，不阻塞 httpd 任务
@@ -226,7 +227,7 @@ bool WebServer::Start(int port) {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
-    config.max_uri_handlers = 32;  // 电机/壁纸/诊断接口较多，16 不够会静默注册失败
+    config.max_uri_handlers = 32;  // 已注册 20 个处理器，留余量（低于实际数量会导致末尾路由注册失败）
     // 增加超时设置以更好地处理频繁请求
     config.recv_wait_timeout = 5;  // 接收超时5秒
     config.send_wait_timeout = 5;  // 发送超时5秒
@@ -310,6 +311,7 @@ bool WebServer::Start(int port) {
     };
     httpd_register_uri_handler(server_handle_, &api_debug_motor_levels_get_uri);
 
+    // 单脚点动：定位电机真实接线用（只驱动 1-21/38-42/47/48 内的安全引脚）
     httpd_uri_t api_debug_gpio_pulse_post_uri = {
         .uri       = "/api/debug/gpio_pulse",
         .method    = HTTP_POST,
@@ -674,56 +676,48 @@ esp_err_t WebServer::debug_motor_levels_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+// 单脚点动：POST {"pin":21,"ms":1200}
+//   用于实机定位电机真实接线——固件只保证「代码里给了这个脚输出」，
+//   到底哪个脚驱动哪个轮子必须靠实测。
 esp_err_t WebServer::debug_gpio_pulse_handler(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "application/json");
 
-    char content[128];
-    int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+    char body[128] = {0};
+    int ret = httpd_req_recv(req, body, sizeof(body) - 1);
     if (ret <= 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No content");
-        return ESP_FAIL;
+        httpd_resp_send(req, "{\"error\":\"empty body\"}", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
     }
-    content[ret] = '\0';
+    body[ret] = '\0';
 
-    int pin = -1;
-    int ms = 800;
-    int level = 1;
-    cJSON* root = cJSON_Parse(content);
-    if (root) {
-        cJSON* jpin = cJSON_GetObjectItem(root, "pin");
-        cJSON* jms = cJSON_GetObjectItem(root, "ms");
-        cJSON* jlevel = cJSON_GetObjectItem(root, "level");
-        if (cJSON_IsNumber(jpin)) pin = jpin->valueint;
-        if (cJSON_IsNumber(jms)) ms = jms->valueint;
-        if (cJSON_IsNumber(jlevel)) level = jlevel->valueint;
-        cJSON_Delete(root);
+    auto read_int = [](const char* json, const char* key, int fallback) {
+        const char* p = strstr(json, key);
+        if (p == nullptr) return fallback;
+        p = strchr(p, ':');
+        if (p == nullptr) return fallback;
+        return atoi(p + 1);
+    };
+    int pin = read_int(body, "\"pin\"", -1);
+    int ms = read_int(body, "\"ms\"", 1200);
+    if (pin < 0) {
+        httpd_resp_send(req, "{\"error\":\"pin required\"}", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
     }
-    if (pin < 0 || pin > 48 || ms <= 0 || ms > 5000) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad pin/ms");
-        return ESP_FAIL;
+    if (!ProbeGpioPwm) {
+        httpd_resp_send_err(req, HTTPD_501_METHOD_NOT_IMPLEMENTED, "no probe on this board");
+        return ESP_OK;
     }
 
-    gpio_config_t io = {};
-    io.intr_type = GPIO_INTR_DISABLE;
-    io.mode = GPIO_MODE_OUTPUT;
-    io.pin_bit_mask = 1ULL << pin;
-    io.pull_down_en = GPIO_PULLDOWN_DISABLE;
-    io.pull_up_en = GPIO_PULLUP_DISABLE;
-    gpio_config(&io);
-    gpio_set_level((gpio_num_t)pin, level ? 1 : 0);
-    vTaskDelay(pdMS_TO_TICKS(ms));
-    gpio_set_level((gpio_num_t)pin, 0);
-
-    ESP_LOGI(TAG, "GPIO pulse: pin=%d level=%d ms=%d", pin, level, ms);
-    httpd_resp_send(req, "{\"status\":\"ok\"}", HTTPD_RESP_USE_STRLEN);
+    int rc = ProbeGpioPwm(pin, ms);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "{\"pin\":%d,\"ms\":%d,\"rc\":%d}", pin, ms, rc);
+    httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
     return ESP_OK;
 }
 
 esp_err_t WebServer::api_motor_action_handler(httpd_req_t *req) {
     WebServer* server = (WebServer*)req->user_ctx;
-
-    // 设置CORS头
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
