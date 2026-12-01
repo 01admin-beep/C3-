@@ -2223,7 +2223,7 @@ void Application::InitMotorPwm() {
     {
         gpio_config_t stby_conf = {};
         stby_conf.intr_type = GPIO_INTR_DISABLE;
-        stby_conf.mode = GPIO_MODE_OUTPUT;
+        stby_conf.mode = GPIO_MODE_INPUT_OUTPUT;  // 输入+输出，方便回读实际电平
         stby_conf.pin_bit_mask = 1ULL << MOTOR_STBY_GPIO;
         stby_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
         stby_conf.pull_up_en = GPIO_PULLUP_DISABLE;
