@@ -57,14 +57,17 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
-// MX1508 四路方向脚（由实机动作反推，勿凭源码猜）：
-//   先用 12/13/14/21 → 只有左轮转（说明左轮确实在 12/13）
-//   后用 8/19/20/21  → 只有右轮转（说明右前轮确实在 20）
-//   合并结论：左轮 = 12/13，右轮 = 20/3（3 与 qebabe 原始配置、bread 第 4 脚一致）
-// GPIO3 是 strapping 脚，但原厂两块配置都把它用作右轮方向脚，这里沿用。
+// MX1508 四路方向脚 + 使能脚（由实机动作反推，勿凭源码猜）：
+//   12/13/14/21 → 只有左轮转（左轮在 12/13）
+//   8/19/20/21  → 只有右轮转（右前轮在 20）
+//   12/13/20/3  → 两个轮子都不转！说明 GPIO3 不是方向脚，而是 MX1508 的
+//                 STBY 使能脚：被拉低后整片 H 桥关闭，两轮同时失效。
+//                 原厂固件日志也印证了这一点（"STBY pin %d set HIGH"）。
+//   所以 GPIO3 固定输出高电平，右后方向脚改回 21。
 #define MOTOR_LF_GPIO GPIO_NUM_12   // Left Forward
 #define MOTOR_LB_GPIO GPIO_NUM_13   // Left Backward
 #define MOTOR_RF_GPIO GPIO_NUM_20   // Right Forward
-#define MOTOR_RB_GPIO GPIO_NUM_3    // Right Backward
+#define MOTOR_RB_GPIO GPIO_NUM_21   // Right Backward
+#define MOTOR_STBY_GPIO GPIO_NUM_3  // MX1508 STBY 使能，必须常高
 
 #endif // _BOARD_CONFIG_H_
