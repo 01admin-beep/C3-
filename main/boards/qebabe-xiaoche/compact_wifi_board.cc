@@ -262,13 +262,9 @@ private:
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
         // No longer using MotorController - all motor control goes through Application
-#ifdef MOTOR_STBY_GPIO
-        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d stby=%d",
-                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO, MOTOR_STBY_GPIO);
-#else
-        ESP_LOGI(TAG, "Motor controller initialized (MX1508 4-pin PWM): left=%d/%d right=%d/%d (no stby gpio)",
-                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_RF_GPIO, MOTOR_RB_GPIO);
-#endif
+        ESP_LOGI(TAG, "Motor controller initialized (6-pin TB6612): AIN %d/%d PWMA %d | BIN %d/%d PWMB %d | STBY %d",
+                 MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_PWMA_GPIO,
+                 MOTOR_RF_GPIO, MOTOR_RB_GPIO, MOTOR_PWMB_GPIO, MOTOR_STBY_GPIO);
 
         // Add motor control tools to MCP server
         auto& mcp_server = McpServer::GetInstance();
@@ -843,33 +839,30 @@ extern "C" const char* GetWallpaperName(int wp) {
 }
 
 // 只读诊断：回读四路电机 PWM 占空比和 GPIO 电平，供 /api/debug/motor_levels 使用。
+// 只读诊断：6 脚模式下方向脚是普通 GPIO、速度在 PWMA/PWMB 两路 PWM 上。
 extern "C" const char* GetMotorGpioLevelsJson() {
-    static char buf[224];
+    static char buf[256];
 #ifdef MOTOR_STBY_GPIO
     const int stby = gpio_get_level(MOTOR_STBY_GPIO);
 #else
     const int stby = -1;
 #endif
 #if SOC_LEDC_CHANNEL_NUM >= 8
-    constexpr ledc_channel_t kLf = LEDC_CHANNEL_4;
-    constexpr ledc_channel_t kLb = LEDC_CHANNEL_5;
-    constexpr ledc_channel_t kRf = LEDC_CHANNEL_6;
-    constexpr ledc_channel_t kRb = LEDC_CHANNEL_7;
+    constexpr ledc_channel_t kA = LEDC_CHANNEL_4;  // PWMA
+    constexpr ledc_channel_t kB = LEDC_CHANNEL_5;  // PWMB
 #else
-    constexpr ledc_channel_t kLf = LEDC_CHANNEL_0;
-    constexpr ledc_channel_t kLb = LEDC_CHANNEL_1;
-    constexpr ledc_channel_t kRf = LEDC_CHANNEL_2;
-    constexpr ledc_channel_t kRb = LEDC_CHANNEL_3;
+    constexpr ledc_channel_t kA = LEDC_CHANNEL_0;
+    constexpr ledc_channel_t kB = LEDC_CHANNEL_1;
 #endif
     snprintf(buf, sizeof(buf),
-             "{\"lf\":%d,\"lb\":%d,\"rf\":%d,\"rb\":%d,\"stby\":%d,"
-             "\"d_lf\":%lu,\"d_lb\":%lu,\"d_rf\":%lu,\"d_rb\":%lu}",
+             "{\"ain1\":%d,\"ain2\":%d,\"bin1\":%d,\"bin2\":%d,\"stby\":%d,"
+             "\"d_a\":%lu,\"d_b\":%lu,\"pins\":\"L%d/%d pwm%d R%d/%d pwm%d\"}",
              gpio_get_level(MOTOR_LF_GPIO), gpio_get_level(MOTOR_LB_GPIO),
              gpio_get_level(MOTOR_RF_GPIO), gpio_get_level(MOTOR_RB_GPIO), stby,
-             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLf),
-             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kLb),
-             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRf),
-             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kRb));
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kA),
+             (unsigned long)ledc_get_duty(LEDC_LOW_SPEED_MODE, kB),
+             MOTOR_LF_GPIO, MOTOR_LB_GPIO, MOTOR_PWMA_GPIO,
+             MOTOR_RF_GPIO, MOTOR_RB_GPIO, MOTOR_PWMB_GPIO);
     return buf;
 }
 
@@ -897,13 +890,27 @@ extern "C" int ProbeGpioPwm(int pin, int ms) {
     if (ms < 50) ms = 50;
     if (ms > 3000) ms = 3000;
 
-    // 四个电机脚已绑定 LEDC 通道 4-7：直接驱动它们自己的通道做单脚点动，
-    // 这样才能在实机上逐个确认「哪个脚驱动哪个轮子」。
+    // 6 脚模式下的电机脚：方向脚是普通 GPIO，PWM 脚是 LEDC 通道。
+    // 逐个点动才能在实机上确认「哪个脚驱动哪个轮子」。
+    if (pin == MOTOR_LF_GPIO || pin == MOTOR_LB_GPIO ||
+        pin == MOTOR_RF_GPIO || pin == MOTOR_RB_GPIO) {
+        gpio_config_t dc = {};
+        dc.pin_bit_mask = 1ULL << pin;
+        dc.mode = GPIO_MODE_INPUT_OUTPUT;
+        dc.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        dc.pull_up_en = GPIO_PULLUP_DISABLE;
+        dc.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&dc);
+        gpio_set_level((gpio_num_t)pin, 1);
+        ESP_LOGI(TAG, "ProbeGpioPwm: direction pin GPIO%d HIGH for %dms", pin, ms);
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        gpio_set_level((gpio_num_t)pin, 0);
+        return 0;
+    }
+
     int motor_ch = -1;
-    if (pin == MOTOR_LF_GPIO)      motor_ch = 4;
-    else if (pin == MOTOR_LB_GPIO) motor_ch = 5;
-    else if (pin == MOTOR_RF_GPIO) motor_ch = 6;
-    else if (pin == MOTOR_RB_GPIO) motor_ch = 7;
+    if (pin == MOTOR_PWMA_GPIO)      motor_ch = 4;
+    else if (pin == MOTOR_PWMB_GPIO) motor_ch = 5;
     if (motor_ch >= 0) {
         ledc_channel_t c = (ledc_channel_t)motor_ch;
         // 关键：先确保定时器与通道都已配置。若固件启动后还没执行过任何电机动作，
