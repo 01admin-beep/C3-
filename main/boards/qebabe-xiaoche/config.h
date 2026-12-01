@@ -57,18 +57,20 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
-// MX1508 四路方向脚（实机结论）：
-//   A) 12/13/14/21  → 左轮转、右轮不转（当前采用，且不占用 USB 脚，串口日志可用）
-//   B) 8/19/20/21   → 右轮转、左轮不转（20 是 USB D+，占用后串口日志消失）
-//   C) 12/13/20/3   → 两轮都不转（3 被驱动后整片驱动失效）
-// 注意：19/20 是 USB D-/D+，一旦被电机占用，USB 串口日志会消失，排查会变盲。
-// 所以这里固定用 12/13/14/21，先靠串口日志定位右侧为什么不动。
-#define MOTOR_LF_GPIO GPIO_NUM_12   // Left Forward
-#define MOTOR_LB_GPIO GPIO_NUM_13   // Left Backward
-#define MOTOR_RF_GPIO GPIO_NUM_14   // Right Forward
-#define MOTOR_RB_GPIO GPIO_NUM_21   // Right Backward
-// STBY 使能脚暂不驱动：原厂 3 号脚被证明不能由固件驱动（拉低后两轮全停），
-// 交给硬件上拉；等串口日志确认后再决定是否补。
-// #define MOTOR_STBY_GPIO GPIO_NUM_3
+// 电机驱动实际是 TB6612 型 6 脚模式（方向脚 + 两路 PWM + STBY），不是纯 4 输入 MX1508。
+// 依据（全部来自实机）：
+//   只驱动 4 个方向脚 → 两轮都不动（缺 PWMA/PWMB 使能）
+//   (12,14) 高、(8,20) 高时分别只有左轮、右轮转 → 每侧还需各自的 PWM 脚
+//   出厂日志正好是 7 个控制脚："left: %d/%d, right: %d/%d, stby: %d, pwma: %d, pwmb: %d"
+// 左：AIN1=12  AIN2=13  PWMA=14
+// 右：BIN1=20  BIN2=19  PWMB=8
+// 注意：19/20 是 USB D-/D+，占用后 USB 串口日志会消失（原厂也是这么占的）。
+#define MOTOR_LF_GPIO GPIO_NUM_12    // 左 AIN1
+#define MOTOR_LB_GPIO GPIO_NUM_13    // 左 AIN2
+#define MOTOR_RF_GPIO GPIO_NUM_20    // 右 BIN1
+#define MOTOR_RB_GPIO GPIO_NUM_19    // 右 BIN2
+#define MOTOR_PWMA_GPIO GPIO_NUM_14  // 左路 PWM 调速
+#define MOTOR_PWMB_GPIO GPIO_NUM_8   // 右路 PWM 调速
+#define MOTOR_STBY_GPIO GPIO_NUM_3   // 使能脚，必须常高
 
 #endif // _BOARD_CONFIG_H_
